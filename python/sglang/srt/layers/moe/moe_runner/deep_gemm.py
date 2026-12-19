@@ -681,6 +681,36 @@ class DeepGemmRunnerCore(MoeRunnerCore):
                 )
                 del down_input
         elif (
+            self.config.gemm1_alpha is not None
+            and self.config.gemm1_clamp_limit is not None
+        ):
+            # Gated SiLU with both alpha and clamp (gpt-oss / MiniMax-M3
+            # swigluoai): same semantics as the masked path's GEMM1_ALPHA
+            # branch -- min(gate, limit) * sigmoid(alpha * gate) *
+            # (clamp(up, +-limit) + 1).
+            from sglang.kernels.ops.quantization.fp8_kernel import (
+                sglang_per_token_group_quant_fp8,
+            )
+            from sglang.srt.layers.moe.moe_runner.triton_utils.fused_moe import (
+                swiglu_no_interleaved_with_alpha_and_limit,
+            )
+
+            down_input = swiglu_no_interleaved_with_alpha_and_limit(
+                gateup_output.view(-1, N),
+                self.config.gemm1_alpha,
+                self.config.gemm1_clamp_limit,
+            ).to(torch.bfloat16)
+            del gateup_output
+
+            down_input_fp8, down_input_scale = sglang_per_token_group_quant_fp8(
+                down_input,
+                scale_block_size,
+                column_major_scales=deep_gemm_wrapper.DEEPGEMM_SCALE_UE8M0,
+                scale_tma_aligned=deep_gemm_wrapper.DEEPGEMM_SCALE_UE8M0,
+                scale_ue8m0=deep_gemm_wrapper.DEEPGEMM_SCALE_UE8M0,
+            )
+            del down_input
+        elif (
             self.config.gemm1_alpha is None
             and self.config.gemm1_clamp_limit is not None
             and self.swiglu_limit is None
@@ -886,6 +916,21 @@ class DeepGemmRunnerCore(MoeRunnerCore):
                     beta=self.config.gemm1_alpha,
                     linear_beta=self.config.gemm1_clamp_limit,
                 )
+            elif (
+                self.config.activation == "silu"
+                and self.config.gemm1_alpha is not None
+                and self.config.gemm1_clamp_limit is not None
+            ):
+                from sglang.srt.layers.moe.moe_runner.triton_utils.fused_moe import (
+                    swiglu_no_interleaved_with_alpha_and_limit,
+                )
+
+                activated = swiglu_no_interleaved_with_alpha_and_limit(
+                    gateup_output.view(-1, N),
+                    self.config.gemm1_alpha,
+                    self.config.gemm1_clamp_limit,
+                )
+                down_input.copy_(activated.to(torch.bfloat16))
             elif (
                 self.config.activation == "silu"
                 and self.config.gemm1_alpha is None

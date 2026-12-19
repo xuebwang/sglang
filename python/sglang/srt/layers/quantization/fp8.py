@@ -3832,6 +3832,15 @@ class Fp8MoEMethod(FusedMoEMethodBase):
             return StandardCombineInput(hidden_states=output)
 
         if self._configured_runner_backend.is_cutlass():
+            if moe_runner_config.gemm1_alpha is not None:
+                # The direct cutlass kernel clamps post-SiLU but has no
+                # alpha term; the flashinfer_cutlass *runner* materializes
+                # alpha via materialize_swiglu_params_for_cutlass instead.
+                raise NotImplementedError(
+                    "cutlass fused-experts kernel does not support "
+                    "gemm1_alpha (gpt-oss / swigluoai activation); use the "
+                    "flashinfer_cutlass runner instead."
+                )
             from sglang.srt.layers.moe.cutlass_moe import cutlass_fused_experts_fp8
 
             with use_symmetric_memory(
@@ -3878,6 +3887,14 @@ class Fp8MoEMethod(FusedMoEMethodBase):
             )
 
             if self.use_mxfp8:
+                if moe_runner_config.gemm1_alpha is not None:
+                    # The MXFP8 mega kernel clamps via gate_up_clamp but has
+                    # no alpha term; a swigluoai layer would silently lose
+                    # the alpha sigmoid here.
+                    raise NotImplementedError(
+                        "FlashInfer MXFP8 MegaMOE does not support "
+                        "gemm1_alpha (swigluoai activation)."
+                    )
                 ensure_megamoe_layer = ensure_mxfp8_moe_layer_for_flashinfer_megamoe
             elif self.is_fp4_expert:
                 ensure_megamoe_layer = ensure_fp4_moe_layer_for_flashinfer_megamoe
