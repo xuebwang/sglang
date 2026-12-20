@@ -384,14 +384,6 @@ class Fp8Config(QuantizationConfig):
             config, ["kv_cache_quant_algo"], None
         )
         scale_fmt = cls.get_from_keys_or(config, ["scale_fmt"], None)
-        if use_mxfp8:
-            # MXFP8 (OCP) spec fixes block size to [1, 32]; ckpt field is metadata only.
-            if weight_block_size is not None and weight_block_size != [1, 32]:
-                logger.warning(
-                    "MXFP8 overriding weight_block_size=%s from config.json -> [1, 32].",
-                    weight_block_size,
-                )
-            weight_block_size = [1, 32]
         return cls(
             is_checkpoint_fp8_serialized=is_checkpoint_fp8_serialized,
             activation_scheme=activation_scheme,
