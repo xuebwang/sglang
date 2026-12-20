@@ -291,5 +291,39 @@ class TestHummingCheckpointConfig(CustomTestCase):
                     config.get_quant_config_for_layer("model.layers.0.proj", "linear")
 
 
+class TestMxfp8BlocksizeConfigParsing(CustomTestCase):
+    """A direct mxfp8 checkpoint declaring a non-[1,32] weight_block_size
+    must fail loudly at config parse time, not be silently overridden.
+
+    The OCP MXFP8 format fixes the block to [1, 32]; a different declared
+    value means the checkpoint is not MXFP8 as parsed (e.g. a block-FP8
+    [128,128] export mislabeled mxfp8), and overriding it would load the
+    weights with the wrong scale layout and corrupt every activation.
+    """
+
+    def _from_config(self, weight_block_size):
+        from sglang.srt.layers.quantization.fp8 import Fp8Config
+
+        return Fp8Config.from_config(
+            {
+                "quant_method": "mxfp8",
+                "activation_scheme": "dynamic",
+                "weight_block_size": weight_block_size,
+            }
+        )
+
+    def test_non_1_32_block_size_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "MXFP8 requires weight_block_size"):
+            self._from_config([128, 128])
+
+    def test_declared_1_32_block_size_is_kept(self):
+        config = self._from_config([1, 32])
+        self.assertEqual(config.weight_block_size, [1, 32])
+
+    def test_absent_block_size_defaults_to_1_32(self):
+        config = self._from_config(None)
+        self.assertEqual(config.weight_block_size, [1, 32])
+
+
 if __name__ == "__main__":
     unittest.main()
